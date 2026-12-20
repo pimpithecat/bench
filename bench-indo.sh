@@ -216,25 +216,22 @@ get_system_info() {
     # Detect root disk type (NVMe / SSD / HDD / Virtual)
     disk_type=""
     if _exists lsblk; then
-        local root_src parent_disk tran rota
+        local root_src tran rota
         if _exists findmnt; then
             root_src=$(findmnt -no SOURCE / 2>/dev/null | head -n1 | sed 's/\[.*\]//' || true)
         else
             root_src=$(LANG=C df / | awk 'NR==2{print $1}')
         fi
-        parent_disk=$(lsblk -no PKNAME "$root_src" 2>/dev/null | head -n1 || true)
-        [ -z "$parent_disk" ] && parent_disk=$(basename "${root_src:-}" 2>/dev/null || true)
-        if [ -n "$parent_disk" ]; then
-            read -r rota tran < <(lsblk -dno ROTA,TRAN "/dev/${parent_disk}" 2>/dev/null | head -n1 || true)
-            if [ "${tran:-}" = "nvme" ]; then
-                disk_type="NVMe"
-            elif [ "$virt" != "none" ] && [ "$virt" != "Unknown" ] && { [ "${rota:-}" = "1" ] || [ -z "${tran:-}" ] || [ "${tran:-}" = "virtio" ]; }; then
-                disk_type="Virtual"
-            elif [ "${rota:-}" = "0" ]; then
-                disk_type="SSD"
-            elif [ "${rota:-}" = "1" ]; then
-                disk_type="HDD"
-            fi
+        # Walk up LVM/LUKS/partition stack to the underlying disk device
+        read -r rota tran < <(lsblk -s -no TYPE,ROTA,TRAN "$root_src" 2>/dev/null | awk '$1=="disk"{print $2, $3; exit}' || true)
+        if [ "${tran:-}" = "nvme" ]; then
+            disk_type="NVMe"
+        elif [ "$virt" != "none" ] && [ "$virt" != "Unknown" ] && { [ "${rota:-}" = "1" ] || [ -z "${tran:-}" ] || [ "${tran:-}" = "virtio" ]; }; then
+            disk_type="Virtual"
+        elif [ "${rota:-}" = "0" ]; then
+            disk_type="SSD"
+        elif [ "${rota:-}" = "1" ]; then
+            disk_type="HDD"
         fi
     fi
 
