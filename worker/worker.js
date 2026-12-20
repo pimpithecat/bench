@@ -134,6 +134,45 @@ header {
   cursor: pointer;
 }
 .btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+.btn.primary:hover { filter: brightness(0.95); color: #ffffff; }
+.share-wrap { position: relative; display: inline-block; }
+.share-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 180px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  padding: 5px;
+  display: none;
+  z-index: 20;
+}
+.share-menu.open { display: grid; gap: 2px; }
+.share-menu button, .share-menu a {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 12px;
+  font-family: var(--sans);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  width: 100%;
+}
+.share-menu button:hover, .share-menu a:hover {
+  background: var(--surface-2);
+  color: var(--accent);
+}
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -537,7 +576,16 @@ ${THEME_INIT_SCRIPT}
     </div>
     <div class="actions">
       <button class="btn" id="themeBtn" type="button">Night</button>
-      <button class="btn" id="copyBtn" type="button">Copy URL</button>
+      <div class="share-wrap">
+        <button class="btn primary" id="shareBtn" type="button">Share</button>
+        <div class="share-menu" id="shareMenu">
+          <button type="button" id="copyUrlItem">Copy Link</button>
+          <button type="button" id="copyMdItem">Copy Markdown</button>
+          <a href="https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&amp;text=${encodeURIComponent(`bench-id report #${row.id}${ogDesc ? ` - ${ogDesc}` : ""}`)}" target="_blank" rel="noopener">Share to Telegram</a>
+          <a href="https://wa.me/?text=${encodeURIComponent(`bench-id report #${row.id}${ogDesc ? ` (${ogDesc})` : ""}: ${shareUrl}`)}" target="_blank" rel="noopener">Share to WhatsApp</a>
+          <a href="https://x.com/intent/tweet?text=${encodeURIComponent(`bench-id report #${row.id}${ogDesc ? ` - ${ogDesc}` : ""}`)}&amp;url=${encodeURIComponent(shareUrl)}" target="_blank" rel="noopener">Share to X</a>
+        </div>
+      </div>
       <a class="btn" href="${esc(rawUrl)}">Raw</a>
       <a class="btn" href="${esc(jsonUrl)}">JSON</a>
       <a class="btn" href="/">Home</a>
@@ -558,13 +606,67 @@ ${THEME_INIT_SCRIPT}
 </div>
 ${THEME_TOGGLE_SCRIPT}
 <script>
-document.getElementById("copyBtn")?.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(${JSON.stringify(shareUrl)});
-    const b = document.getElementById("copyBtn");
-    if (b) { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy URL", 1600); }
-  } catch {}
-});
+(function () {
+  var shareUrl = ${JSON.stringify(shareUrl)};
+  var shareTitle = ${JSON.stringify(`bench-id report #${row.id}`)};
+  var shareText = ${JSON.stringify(ogDesc || "Server benchmark report")};
+  var mdText = ${JSON.stringify(
+    [
+      `### bench-id report #${row.id}`,
+      "",
+      "| Metric | Value |",
+      "| --- | --- |",
+      sys.cpu_model ? `| CPU | ${sys.cpu_cores || ""} cores (${sys.cpu_model}) |` : null,
+      sys.ram_total ? `| RAM | ${sys.ram_total}${sys.ram_avail ? ` (${sys.ram_avail} avail)` : ""} |` : null,
+      sys.disk_total ? `| Disk | ${sys.disk_total}${sys.disk_type ? ` (${sys.disk_type})` : ""} |` : null,
+      io.average ? `| Disk I/O Avg | ${io.average} |` : null,
+      cfRow?.download ? `| Cloudflare Speed | ${cfRow.download} down / ${cfRow.upload} up (${cfRow.latency}) |` : null,
+      "",
+      `Full report: ${shareUrl}`,
+    ].filter((l) => l !== null).join("\n")
+  )};
+
+  var shareBtn = document.getElementById("shareBtn");
+  var shareMenu = document.getElementById("shareMenu");
+  var copyUrlItem = document.getElementById("copyUrlItem");
+  var copyMdItem = document.getElementById("copyMdItem");
+
+  function flash(el, label) {
+    if (!el) return;
+    var orig = el.textContent;
+    el.textContent = label;
+    setTimeout(function () { el.textContent = orig; }, 1400);
+  }
+
+  shareBtn && shareBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (shareMenu) shareMenu.classList.toggle("open");
+  });
+
+  document.addEventListener("click", function () {
+    if (shareMenu) shareMenu.classList.remove("open");
+  });
+
+  shareMenu && shareMenu.addEventListener("click", function (e) {
+    e.stopPropagation();
+  });
+
+  copyUrlItem && copyUrlItem.addEventListener("click", async function () {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      flash(copyUrlItem, "Copied!");
+      setTimeout(function () { if (shareMenu) shareMenu.classList.remove("open"); }, 700);
+    } catch {}
+  });
+
+  copyMdItem && copyMdItem.addEventListener("click", async function () {
+    try {
+      await navigator.clipboard.writeText(mdText);
+      flash(copyMdItem, "Copied!");
+      setTimeout(function () { if (shareMenu) shareMenu.classList.remove("open"); }, 700);
+    } catch {}
+  });
+})();
 </script>
 </body>
 </html>`;
