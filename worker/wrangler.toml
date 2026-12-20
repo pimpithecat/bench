@@ -1,0 +1,12 @@
+name = "bench-id-viewer"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bench-id-db"
+database_id = "8190097a-5255-4fa2-9ecc-c0863adec0e4"
+
+routes = [
+  { pattern = "bench.pimpi.casa", custom_domain = true }
+]

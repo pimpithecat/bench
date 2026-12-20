@@ -43,6 +43,23 @@ function parseMs(str) {
 
 const BASE_CSS = `
 :root {
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --surface-2: #f0f3f7;
+  --border: #d8dee6;
+  --text: #111827;
+  --muted: #57657a;
+  --accent: #0284c7;
+  --ok: #059669;
+  --warn: #d97706;
+  --bad: #dc2626;
+  --pre-bg: #f8fafc;
+  --pre-text: #1e293b;
+  --bar-bg: #e5eaf0;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+}
+html[data-theme="dark"] {
   --bg: #0b0f14;
   --surface: #121821;
   --surface-2: #171f2b;
@@ -53,8 +70,9 @@ const BASE_CSS = `
   --ok: #34d399;
   --warn: #fbbf24;
   --bad: #f87171;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  --pre-bg: #0d121a;
+  --pre-text: #cbd5e1;
+  --bar-bg: #1d2736;
 }
 * { box-sizing: border-box; }
 body {
@@ -65,6 +83,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 .wrap {
   max-width: 920px;
@@ -173,7 +192,7 @@ section h2 {
   justify-content: space-between;
   gap: 12px;
   padding: 9px 16px;
-  border-bottom: 1px solid rgba(37, 48, 65, 0.55);
+  border-bottom: 1px solid var(--border);
 }
 .kv-row .k { color: var(--muted); white-space: nowrap; }
 .kv-row .v { font-family: var(--mono); text-align: right; word-break: break-word; }
@@ -190,7 +209,7 @@ table {
 th, td {
   padding: 10px 16px;
   text-align: left;
-  border-bottom: 1px solid rgba(37, 48, 65, 0.55);
+  border-bottom: 1px solid var(--border);
 }
 th {
   color: var(--muted);
@@ -203,7 +222,7 @@ tr:last-child td { border-bottom: 0; }
 .bar-cell { width: 38%; }
 .bar-bg {
   height: 7px;
-  background: #1d2736;
+  background: var(--bar-bg);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -222,12 +241,12 @@ pre {
   font-size: 12px;
   line-height: 1.55;
   overflow-x: auto;
-  color: #cbd5e1;
-  background: #0d121a;
+  color: var(--pre-text);
+  background: var(--pre-bg);
 }
 code.cmd {
   display: block;
-  background: #0d121a;
+  background: var(--pre-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 12px 14px;
@@ -252,6 +271,38 @@ footer a { color: var(--muted); text-decoration: none; }
 footer a:hover { color: var(--accent); }
 `;
 
+const THEME_INIT_SCRIPT = `<script>
+(function () {
+  try {
+    var saved = localStorage.getItem("bench-theme");
+    if (saved === "dark") document.documentElement.setAttribute("data-theme", "dark");
+  } catch (e) {}
+})();
+</script>`;
+
+const THEME_TOGGLE_SCRIPT = `<script>
+(function () {
+  var btn = document.getElementById("themeBtn");
+  function sync() {
+    if (!btn) return;
+    var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    btn.textContent = isDark ? "Light" : "Night";
+  }
+  sync();
+  btn && btn.addEventListener("click", function () {
+    var isDark = document.documentElement.getAttribute("data-theme") === "dark";
+    if (isDark) {
+      document.documentElement.removeAttribute("data-theme");
+      try { localStorage.setItem("bench-theme", "light"); } catch (e) {}
+    } else {
+      document.documentElement.setAttribute("data-theme", "dark");
+      try { localStorage.setItem("bench-theme", "dark"); } catch (e) {}
+    }
+    sync();
+  });
+})();
+</script>`;
+
 function renderLanding(origin) {
   return `<!doctype html>
 <html lang="en">
@@ -259,7 +310,10 @@ function renderLanding(origin) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>bench-id report viewer</title>
+<meta property="og:title" content="bench-id report viewer">
+<meta property="og:description" content="Server benchmark viewer focused on Indonesia and Asia networks.">
 <style>${BASE_CSS}</style>
+${THEME_INIT_SCRIPT}
 </head>
 <body>
 <div class="wrap">
@@ -269,6 +323,7 @@ function renderLanding(origin) {
       <div class="sub">Server benchmark viewer &middot; Indonesia &amp; Asia focus</div>
     </div>
     <div class="actions">
+      <button class="btn" id="themeBtn" type="button">Night</button>
       <a class="btn" href="https://github.com/pimpithecat/bench-id" target="_blank" rel="noopener">GitHub</a>
     </div>
   </header>
@@ -302,6 +357,7 @@ function renderLanding(origin) {
     <a href="https://github.com/pimpithecat/bench-id" target="_blank" rel="noopener">github.com/pimpithecat/bench-id</a>
   </footer>
 </div>
+${THEME_TOGGLE_SCRIPT}
 </body>
 </html>`;
 }
@@ -341,6 +397,12 @@ function renderReport(row, origin) {
   const jsonUrl = `${origin}/r/${row.id}/json`;
 
   const cfRow = speedList.find((s) => String(s.node || "").toLowerCase().includes("cloudflare")) || speedList[0];
+  const ogDesc = [
+    sys.cpu_cores ? `${sys.cpu_cores} cores` : "",
+    sys.ram_total ? `${sys.ram_total} RAM` : "",
+    io.average ? `I/O ${io.average}` : "",
+    cfRow?.download ? `DL ${cfRow.download}` : "",
+  ].filter(Boolean).join(" | ");
 
   const cardsHtml = data
     ? `<div class="cards">
@@ -394,9 +456,7 @@ function renderReport(row, origin) {
       </section>`
     : "";
 
-  const ioRows = Array.isArray(io.runs)
-    ? io.runs.map((r, i) => [`I/O Run ${i + 1}`, r])
-    : [];
+  const ioRows = Array.isArray(io.runs) ? io.runs.map((r, i) => [`I/O Run ${i + 1}`, r]) : [];
   if (io.average) ioRows.push(["I/O Average", io.average, "ok"]);
   if (io.rand4k_read) ioRows.push(["4K Rand Read (70%)", io.rand4k_read]);
   if (io.rand4k_write) ioRows.push(["4K Rand Write (30%)", io.rand4k_write]);
@@ -463,7 +523,10 @@ function renderReport(row, origin) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>bench-id report ${esc(row.id)}</title>
+<meta property="og:title" content="bench-id report #${esc(row.id)}">
+<meta property="og:description" content="${esc(ogDesc || "Server benchmark report")}">
 <style>${BASE_CSS}</style>
+${THEME_INIT_SCRIPT}
 </head>
 <body>
 <div class="wrap">
@@ -473,6 +536,7 @@ function renderReport(row, origin) {
       <div class="sub">${esc(version)} &middot; ${esc(created)}${meta.duration_sec !== undefined ? ` &middot; ${esc(meta.duration_sec)}s` : ""}</div>
     </div>
     <div class="actions">
+      <button class="btn" id="themeBtn" type="button">Night</button>
       <button class="btn" id="copyBtn" type="button">Copy URL</button>
       <a class="btn" href="${esc(rawUrl)}">Raw</a>
       <a class="btn" href="${esc(jsonUrl)}">JSON</a>
@@ -492,6 +556,7 @@ function renderReport(row, origin) {
     <a href="https://github.com/pimpithecat/bench-id" target="_blank" rel="noopener">github.com/pimpithecat/bench-id</a>
   </footer>
 </div>
+${THEME_TOGGLE_SCRIPT}
 <script>
 document.getElementById("copyBtn")?.addEventListener("click", async () => {
   try {
@@ -575,7 +640,7 @@ export default {
             .run();
           id = candidate;
           break;
-        } catch (err) {
+        } catch {
           if (attempt === 4) {
             return new Response(JSON.stringify({ error: "Database write failed" }), {
               status: 500,
