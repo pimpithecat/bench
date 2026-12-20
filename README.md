@@ -88,9 +88,7 @@ Features:
 
 You can point `--share` at your own instance by setting the `BENCH_SHARE_URL` environment variable.
 
-Auto-deployment for `worker/**` is configured in [`.github/workflows/deploy-worker.yml`](.github/workflows/deploy-worker.yml). To enable it, add these GitHub repository secrets:
-- `CLOUDFLARE_API_TOKEN` (with Workers & D1 edit permission)
-- `CLOUDFLARE_ACCOUNT_ID`
+Auto-deployment uses **Cloudflare Workers Builds** (pulling directly from this repository using [`worker/wrangler.toml`](worker/wrangler.toml)) with root directory set to `worker` and deploy command `npx wrangler deploy`.
 
 ## What It Tests
 
