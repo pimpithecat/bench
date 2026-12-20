@@ -25,6 +25,18 @@ Run with multi-node Ookla tests (`curl`):
 curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --ookla
 ```
 
+Upload a shareable web report to `https://bench.pimpi.casa`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --share
+```
+
+Save clean report output to a local file:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --save report.txt
+```
+
 Run with multi-node Ookla tests (`wget`):
 
 ```bash
@@ -50,6 +62,8 @@ Run locally from a cloned repository:
 | Flag | Description |
 | --- | --- |
 | `--ookla` | Also run multi-node Indonesia & Asia Speedtest via Ookla CLI |
+| `--share` | Upload structured report to the web viewer (`bench.pimpi.casa`) and print a shareable link |
+| `--save [file]` | Save clean ANSI-free report output to a local file |
 | `--no-io` | Skip the Disk I/O benchmark |
 | `--no-speed` | Skip the Network Speedtest benchmark |
 | `--fast` | Faster run (1 Disk I/O pass of 256 MB, smaller Cloudflare payload) |
@@ -71,6 +85,17 @@ Run locally from a cloned repository:
   - Singapore (`13623`)
   - Tokyo (`48463`)
   - Hong Kong (`32155`)
+
+## Web Viewer
+
+Shareable reports uploaded via `--share` are hosted on Cloudflare Workers + D1 at `https://bench.pimpi.casa` (source code in [`worker/worker.js`](worker/worker.js)).
+Each report is available in three formats:
+
+- HTML viewer: `https://bench.pimpi.casa/r/<id>`
+- Plain text: `https://bench.pimpi.casa/r/<id>/raw`
+- JSON data: `https://bench.pimpi.casa/r/<id>/json`
+
+You can point `--share` at your own instance by setting the `BENCH_SHARE_URL` environment variable.
 
 ## Requirements
 
