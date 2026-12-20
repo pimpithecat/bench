@@ -299,6 +299,21 @@ pre {
   gap: 12px;
 }
 .cmd-item { min-width: 0; }
+.cmd-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.cmd-row code.cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cmd-copy {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  white-space: nowrap;
+}
 code.cmd {
   display: block;
   width: 100%;
@@ -474,7 +489,34 @@ const THEME_TOGGLE_SCRIPT = `<script>
 })();
 </script>`;
 
-function renderLanding(origin) {
+function renderLanding(origin, leaderboard = []) {
+  const cmd1 = "curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --share";
+  const cmd2 = "curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --ookla --share";
+
+  const lbRows = leaderboard.length
+    ? leaderboard.map((entry, idx) => `<tr>
+        <td>#${idx + 1}</td>
+        <td><span class="pill ${entry.pillCls}">${esc(entry.grade)} &middot; ${entry.score}</span></td>
+        <td>${esc(entry.spec)}</td>
+        <td>${esc(entry.io)}</td>
+        <td>${esc(entry.speed)}</td>
+        <td>${esc(entry.latency)}</td>
+      </tr>`).join("")
+    : `<tr><td colspan="6" style="color:var(--muted);text-align:center">Belum ada data benchmark.</td></tr>`;
+
+  const leaderboardSection = `<section>
+    <h2>Leaderboard (Anonim)</h2>
+    <div style="padding:10px 16px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--border)">
+      Menampilkan performa agregat tanpa identitas server (tanpa IP, ISP, lokasi, atau tautan laporan).
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Rank</th><th>Score</th><th>Spec</th><th>Disk I/O</th><th>Speed (DL / UL)</th><th>Latency</th></tr></thead>
+        <tbody>${lbRows}</tbody>
+      </table>
+    </div>
+  </section>`;
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -504,14 +546,22 @@ ${THEME_INIT_SCRIPT}
     <div class="cmd-list">
       <div class="cmd-item">
         <div style="color:var(--muted);font-size:12px;margin-bottom:6px">Run benchmark and upload a shareable report:</div>
-        <code class="cmd">curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --share</code>
+        <div class="cmd-row">
+          <code class="cmd">${esc(cmd1)}</code>
+          <button class="btn cmd-copy" type="button" data-copy="${esc(cmd1)}">Copy</button>
+        </div>
       </div>
       <div class="cmd-item">
         <div style="color:var(--muted);font-size:12px;margin-bottom:6px">Include multi-node Ookla tests:</div>
-        <code class="cmd">curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --ookla --share</code>
+        <div class="cmd-row">
+          <code class="cmd">${esc(cmd2)}</code>
+          <button class="btn cmd-copy" type="button" data-copy="${esc(cmd2)}">Copy</button>
+        </div>
       </div>
     </div>
   </section>
+
+  ${leaderboardSection}
 
   <section>
     <h2>API Endpoint</h2>
@@ -529,6 +579,17 @@ ${THEME_INIT_SCRIPT}
   </footer>
 </div>
 ${THEME_TOGGLE_SCRIPT}
+<script>
+document.querySelectorAll(".cmd-copy").forEach(function (btn) {
+  btn.addEventListener("click", async function () {
+    try {
+      await navigator.clipboard.writeText(btn.getAttribute("data-copy") || "");
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = "Copy"; }, 1400);
+    } catch {}
+  });
+});
+</script>
 </body>
 </html>`;
 }
@@ -1055,7 +1116,47 @@ export default {
     }
 
     if (request.method === "GET" && path === "/") {
-      return new Response(renderLanding(origin), { headers: secHeaders() });
+      const lb = [];
+      try {
+        const res = await env.DB.prepare(
+          "SELECT payload FROM reports ORDER BY created_at DESC LIMIT 100"
+        ).all();
+        const rows = Array.isArray(res?.results) ? res.results : [];
+        for (const r of rows) {
+          let data;
+          try { data = JSON.parse(r.payload); } catch { continue; }
+          const h = evaluateServer(data);
+          if (!h) continue;
+          const sys = data?.system || {};
+          const io = data?.io || {};
+          const latList = Array.isArray(data?.latency) ? data.latency : [];
+          const speedList = Array.isArray(data?.speedtest) ? data.speedtest : [];
+          const cf = speedList.find((s) => String(s.node || "").toLowerCase().includes("cloudflare")) || speedList[0];
+          const jkt = latList.find((x) => /jakarta/i.test(x.endpoint));
+          const sg = latList.find((x) => /singapore/i.test(x.endpoint));
+          const refLat = jkt || sg || latList[0];
+          const pillCls = h.grade === "A" ? "ok" : h.grade === "B" ? "good" : h.grade === "C" ? "warn" : "bad";
+          const specParts = [];
+          if (sys.cpu_cores) specParts.push(`${sys.cpu_cores}C`);
+          if (sys.ram_total) specParts.push(fmtMb(sys.ram_total));
+          if (sys.disk_type) specParts.push(sys.disk_type);
+          lb.push({
+            score: h.pct,
+            grade: h.grade,
+            pillCls,
+            dlNum: cf ? parseNum(cf.download) : 0,
+            ioNum: parseMb(io.average),
+            spec: specParts.join(" / ") || "-",
+            io: io.average ? fmtIo(io.average) : "-",
+            speed: cf?.download ? `${fmtMbps(cf.download)} / ${fmtMbps(cf.upload)}` : "-",
+            latency: refLat?.latency || "-",
+          });
+        }
+        lb.sort((a, b) => (b.score - a.score) || (b.dlNum - a.dlNum) || (b.ioNum - a.ioNum));
+      } catch {
+        // Leave leaderboard empty if DB query fails
+      }
+      return new Response(renderLanding(origin, lb.slice(0, 15)), { headers: secHeaders() });
     }
 
     if (request.method === "POST" && path === "/api/reports") {
