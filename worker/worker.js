@@ -538,6 +538,33 @@ function parseMb(str) {
   return n;
 }
 
+function fmtMb(str) {
+  const s = String(str ?? "").trim();
+  if (!s) return "";
+  const mb = parseMb(s);
+  if (!mb) return s;
+  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
+  return `${Math.round(mb)} MB`;
+}
+
+function fmtIo(str) {
+  const s = String(str ?? "").trim();
+  if (!s) return "";
+  if (/GB\/s|TB\/s/i.test(s)) return s;
+  const n = parseNum(s);
+  if (!n) return s;
+  if (/MB\/s/i.test(s) && n >= 1024) return `${(n / 1024).toFixed(2)} GB/s`;
+  return s;
+}
+
+function fmtMbps(str) {
+  const s = String(str ?? "").trim();
+  if (!s) return "";
+  const n = parseNum(s);
+  if (/Mbps/i.test(s) && n >= 1000) return `${(n / 1000).toFixed(2)} Gbps`;
+  return s;
+}
+
 function evaluateServer(data) {
   const sys = data?.system || {};
   const io = data?.io || {};
@@ -560,10 +587,10 @@ function evaluateServer(data) {
     let desc = "";
     if (cores >= 4 && ramMb >= 8000) {
       score = 25; level = "ok"; label = "Sangat Baik";
-      desc = `${cores} core dan RAM ${sys.ram_total} lega untuk multitasking dan layanan produksi.`;
+      desc = `${cores} core dan RAM ${fmtMb(sys.ram_total)} lega untuk multitasking dan layanan produksi.`;
     } else if (cores >= 2 && ramMb >= 4000) {
       score = 20; level = "good"; label = "Baik";
-      desc = `${cores} core dan RAM ${sys.ram_total} cukup nyaman untuk web, API, dan beberapa container.`;
+      desc = `${cores} core dan RAM ${fmtMb(sys.ram_total)} cukup nyaman untuk web, API, dan beberapa container.`;
     } else if (cores >= 2 || ramMb >= 2000) {
       score = 14; level = "warn"; label = "Cukup";
       desc = `Cocok untuk aplikasi ringan, bot, atau web trafik rendah-menengah.`;
@@ -585,18 +612,19 @@ function evaluateServer(data) {
     let level = "warn";
     let label = "Cukup";
     let desc = "";
+    const ioDisp = fmtIo(io.average);
     if (ioMbs >= 1000) {
       score = 25; level = "ok"; label = "Sangat Baik";
-      desc = `Tulis data sangat cepat (${io.average}), terasa responsif untuk beban berat.`;
+      desc = `Tulis data sangat cepat (${ioDisp}), terasa responsif untuk beban berat.`;
     } else if (ioMbs >= 400) {
       score = 20; level = "good"; label = "Baik";
-      desc = `Kecepatan disk bagus (${io.average}), setara SSD cepat untuk web dan aplikasi harian.`;
+      desc = `Kecepatan disk bagus (${ioDisp}), setara SSD cepat untuk web dan aplikasi harian.`;
     } else if (ioMbs >= 150) {
       score = 14; level = "warn"; label = "Cukup";
-      desc = `Kecepatan disk standar (${io.average}), memadai untuk penggunaan umum.`;
+      desc = `Kecepatan disk standar (${ioDisp}), memadai untuk penggunaan umum.`;
     } else {
       score = 8; level = "bad"; label = "Lambat";
-      desc = `Disk tergolong lambat (${io.average}); proses baca/tulis besar bisa terasa tertahan.`;
+      desc = `Disk tergolong lambat (${ioDisp}); proses baca/tulis besar bisa terasa tertahan.`;
     }
     if (io.rand4k_read) {
       desc += ` 4K read: ${io.rand4k_read}.`;
@@ -720,9 +748,9 @@ function renderReport(row, origin) {
   const cfRow = speedList.find((s) => String(s.node || "").toLowerCase().includes("cloudflare")) || speedList[0];
   const ogDesc = [
     sys.cpu_cores ? `${sys.cpu_cores} cores` : "",
-    sys.ram_total ? `${sys.ram_total} RAM` : "",
-    io.average ? `I/O ${io.average}` : "",
-    cfRow?.download ? `DL ${cfRow.download}` : "",
+    sys.ram_total ? `${fmtMb(sys.ram_total)} RAM` : "",
+    io.average ? `I/O ${fmtIo(io.average)}` : "",
+    cfRow?.download ? `DL ${fmtMbps(cfRow.download)}` : "",
   ].filter(Boolean).join(" | ");
 
   const cardsHtml = data
@@ -734,18 +762,18 @@ function renderReport(row, origin) {
         </div>
         <div class="card">
           <div class="label">Memory</div>
-          <div class="value">${esc(sys.ram_total || "N/A")}</div>
-          <div class="detail">${esc(sys.ram_avail ? sys.ram_avail + " avail" : "")}</div>
+          <div class="value">${esc(fmtMb(sys.ram_total) || "N/A")}</div>
+          <div class="detail">${esc(sys.ram_avail ? fmtMb(sys.ram_avail) + " avail" : "")}</div>
         </div>
         <div class="card">
           <div class="label">Disk I/O Avg</div>
-          <div class="value">${esc(io.average || "Skipped")}</div>
+          <div class="value">${esc(fmtIo(io.average) || "Skipped")}</div>
           <div class="detail">${esc(sys.disk_type || sys.disk_total || "")}</div>
         </div>
         <div class="card">
           <div class="label">Cloudflare Speed</div>
-          <div class="value">${esc(cfRow?.download || "Skipped")}</div>
-          <div class="detail">${esc(cfRow ? `Up ${cfRow.upload} · ${cfRow.latency}` : "")}</div>
+          <div class="value">${esc(fmtMbps(cfRow?.download) || "Skipped")}</div>
+          <div class="detail">${esc(cfRow ? `Up ${fmtMbps(cfRow.upload)} · ${cfRow.latency}` : "")}</div>
         </div>
       </div>`
     : "";
@@ -790,8 +818,8 @@ function renderReport(row, origin) {
           ["AES-NI", sys.aes_ni, statusClass(sys.aes_ni)],
           ["VM-x / AMD-V", sys.virt_flags, statusClass(sys.virt_flags)],
           ["Total Disk", sys.disk_total ? `${sys.disk_total} (${[sys.disk_used && `${sys.disk_used} used`, sys.disk_avail && `${sys.disk_avail} free`, sys.disk_inodes && `${sys.disk_inodes} inodes`, sys.disk_type].filter(Boolean).join(", ")})` : ""],
-          ["Total RAM", sys.ram_total ? `${sys.ram_total} (${[sys.ram_used && `${sys.ram_used} used`, sys.ram_avail && `${sys.ram_avail} avail`].filter(Boolean).join(", ")})` : ""],
-          ["Total Swap", sys.swap_total ? `${sys.swap_total} (${sys.swap_used || "0 MB"} used)` : ""],
+          ["Total RAM", sys.ram_total ? `${fmtMb(sys.ram_total)} (${[sys.ram_used && `${fmtMb(sys.ram_used)} used`, sys.ram_avail && `${fmtMb(sys.ram_avail)} avail`].filter(Boolean).join(", ")})` : ""],
+          ["Total Swap", sys.swap_total ? `${fmtMb(sys.swap_total)} (${fmtMb(sys.swap_used) || "0 MB"} used)` : ""],
           ["OS", sys.os],
           ["Arch / Kernel", [sys.arch, sys.kernel].filter(Boolean).join(" / ")],
           ["Virtualization", sys.virtualization],
@@ -807,8 +835,8 @@ function renderReport(row, origin) {
       </section>`
     : "";
 
-  const ioRows = Array.isArray(io.runs) ? io.runs.map((r, i) => [`I/O Run ${i + 1}`, r]) : [];
-  if (io.average) ioRows.push(["I/O Average", io.average, "ok"]);
+  const ioRows = Array.isArray(io.runs) ? io.runs.map((r, i) => [`I/O Run ${i + 1}`, fmtIo(r)]) : [];
+  if (io.average) ioRows.push(["I/O Average", fmtIo(io.average), "ok"]);
   if (io.rand4k_read) ioRows.push(["4K Rand Read (70%)", io.rand4k_read]);
   if (io.rand4k_write) ioRows.push(["4K Rand Write (30%)", io.rand4k_write]);
   if (io.note) ioRows.push(["4K Random IOPS", io.note]);
@@ -930,10 +958,10 @@ ${THEME_TOGGLE_SCRIPT}
       "| Metric | Value |",
       "| --- | --- |",
       sys.cpu_model ? `| CPU | ${sys.cpu_cores || ""} cores (${sys.cpu_model}) |` : null,
-      sys.ram_total ? `| RAM | ${sys.ram_total}${sys.ram_avail ? ` (${sys.ram_avail} avail)` : ""} |` : null,
+      sys.ram_total ? `| RAM | ${fmtMb(sys.ram_total)}${sys.ram_avail ? ` (${fmtMb(sys.ram_avail)} avail)` : ""} |` : null,
       sys.disk_total ? `| Disk | ${sys.disk_total}${sys.disk_type ? ` (${sys.disk_type})` : ""} |` : null,
-      io.average ? `| Disk I/O Avg | ${io.average} |` : null,
-      cfRow?.download ? `| Cloudflare Speed | ${cfRow.download} down / ${cfRow.upload} up (${cfRow.latency}) |` : null,
+      io.average ? `| Disk I/O Avg | ${fmtIo(io.average)} |` : null,
+      cfRow?.download ? `| Cloudflare Speed | ${fmtMbps(cfRow.download)} down / ${fmtMbps(cfRow.upload)} up (${cfRow.latency}) |` : null,
       "",
       `Full report: ${shareUrl}`,
     ].filter((l) => l !== null).join("\n")
