@@ -308,6 +308,113 @@ footer {
 }
 footer a { color: var(--muted); text-decoration: none; }
 footer a:hover { color: var(--accent); }
+.summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.grade-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+.grade-a { background: var(--ok); }
+.grade-b { background: var(--accent); }
+.grade-c { background: var(--warn); }
+.grade-d { background: var(--bad); }
+.summary-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.summary-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  border-bottom: 1px solid var(--border);
+}
+.health-item {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.health-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.health-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pill.ok { color: var(--ok); }
+.pill.good { color: var(--accent); }
+.pill.warn { color: var(--warn); }
+.pill.bad { color: var(--bad); }
+.health-desc {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.summary-foot {
+  padding: 12px 16px;
+  display: grid;
+  gap: 10px;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tag-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.tag {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.tips-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--muted);
+  display: grid;
+  gap: 3px;
+}
 `;
 
 const THEME_INIT_SCRIPT = `<script>
@@ -416,6 +523,181 @@ function renderKvGrid(items) {
   return `<div class="kv">${rows}</div>`;
 }
 
+function parseNum(str) {
+  const m = String(str ?? "").match(/([0-9]+(?:\.[0-9]+)?)/);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+function parseMb(str) {
+  const s = String(str ?? "");
+  const n = parseNum(s);
+  if (!n) return 0;
+  if (/GB/i.test(s)) return n * 1024;
+  if (/TB/i.test(s)) return n * 1024 * 1024;
+  if (/KB/i.test(s)) return n / 1024;
+  return n;
+}
+
+function evaluateServer(data) {
+  const sys = data?.system || {};
+  const io = data?.io || {};
+  const latList = Array.isArray(data?.latency) ? data.latency : [];
+  const speedList = Array.isArray(data?.speedtest) ? data.speedtest : [];
+  const cfRow = speedList.find((s) => String(s.node || "").toLowerCase().includes("cloudflare")) || speedList[0];
+
+  const items = [];
+  let total = 0;
+  let weight = 0;
+
+  // 1. CPU & RAM (max 25 pts)
+  const cores = parseNum(sys.cpu_cores);
+  const ramMb = parseMb(sys.ram_total);
+  const ramAvailMb = parseMb(sys.ram_avail);
+  if (cores > 0 || ramMb > 0) {
+    let score = 0;
+    let level = "warn";
+    let label = "Cukup";
+    let desc = "";
+    if (cores >= 4 && ramMb >= 8000) {
+      score = 25; level = "ok"; label = "Sangat Baik";
+      desc = `${cores} core dan RAM ${sys.ram_total} lega untuk multitasking dan layanan produksi.`;
+    } else if (cores >= 2 && ramMb >= 4000) {
+      score = 20; level = "good"; label = "Baik";
+      desc = `${cores} core dan RAM ${sys.ram_total} cukup nyaman untuk web, API, dan beberapa container.`;
+    } else if (cores >= 2 || ramMb >= 2000) {
+      score = 14; level = "warn"; label = "Cukup";
+      desc = `Cocok untuk aplikasi ringan, bot, atau web trafik rendah-menengah.`;
+    } else {
+      score = 9; level = "bad"; label = "Terbatas";
+      desc = `Sumber daya kecil; disarankan hanya untuk layanan ringan agar tidak mudah lambat.`;
+    }
+    if (ramMb > 0 && ramAvailMb > 0 && ramAvailMb / ramMb < 0.2) {
+      desc += " Sisa RAM saat ini cukup tipis.";
+    }
+    total += score; weight += 25;
+    items.push({ name: "CPU & Memori", label, level, desc });
+  }
+
+  // 2. Disk I/O (max 25 pts)
+  const ioMbs = parseMb(io.average);
+  if (ioMbs > 0) {
+    let score = 0;
+    let level = "warn";
+    let label = "Cukup";
+    let desc = "";
+    if (ioMbs >= 1000) {
+      score = 25; level = "ok"; label = "Sangat Baik";
+      desc = `Tulis data sangat cepat (${io.average}), terasa responsif untuk beban berat.`;
+    } else if (ioMbs >= 400) {
+      score = 20; level = "good"; label = "Baik";
+      desc = `Kecepatan disk bagus (${io.average}), setara SSD cepat untuk web dan aplikasi harian.`;
+    } else if (ioMbs >= 150) {
+      score = 14; level = "warn"; label = "Cukup";
+      desc = `Kecepatan disk standar (${io.average}), memadai untuk penggunaan umum.`;
+    } else {
+      score = 8; level = "bad"; label = "Lambat";
+      desc = `Disk tergolong lambat (${io.average}); proses baca/tulis besar bisa terasa tertahan.`;
+    }
+    if (io.rand4k_read) {
+      desc += ` 4K read: ${io.rand4k_read}.`;
+    }
+    total += score; weight += 25;
+    items.push({ name: "Kecepatan Disk", label, level, desc });
+  }
+
+  // 3. Latency ke Indonesia / Asia (max 25 pts)
+  const jkt = latList.find((x) => /jakarta/i.test(x.endpoint));
+  const sg = latList.find((x) => /singapore/i.test(x.endpoint));
+  const refLat = jkt || sg || latList[0];
+  const refMs = refLat ? parseMs(refLat.latency) : 0;
+  if (refMs > 0) {
+    let score = 0;
+    let level = "warn";
+    let label = "Cukup";
+    let desc = "";
+    const targetName = jkt ? "Jakarta" : sg ? "Singapura" : refLat.endpoint;
+    if (refMs < 35) {
+      score = 25; level = "ok"; label = "Sangat Baik";
+      desc = `Ping ke ${targetName} ${refLat.latency} — sangat responsif untuk pengguna Indonesia.`;
+    } else if (refMs < 65) {
+      score = 20; level = "good"; label = "Baik";
+      desc = `Ping ke ${targetName} ${refLat.latency} — akses dari Indonesia terasa lancar.`;
+    } else if (refMs < 110) {
+      score = 14; level = "warn"; label = "Cukup";
+      desc = `Ping ke ${targetName} ${refLat.latency} — masih wajar untuk web biasa, tapi ada sedikit jeda.`;
+    } else {
+      score = 8; level = "bad"; label = "Tinggi";
+      desc = `Ping ke ${targetName} ${refLat.latency} — mungkin kurang ideal untuk aplikasi real-time dari Indonesia.`;
+    }
+    total += score; weight += 25;
+    items.push({ name: "Responsivitas Jaringan", label, level, desc });
+  }
+
+  // 4. Kecepatan Jaringan (max 25 pts)
+  const dlMbps = cfRow ? parseNum(cfRow.download) : 0;
+  const ulMbps = cfRow ? parseNum(cfRow.upload) : 0;
+  if (dlMbps > 0) {
+    let score = 0;
+    let level = "warn";
+    let label = "Cukup";
+    let desc = "";
+    if (dlMbps >= 300 && ulMbps >= 150) {
+      score = 25; level = "ok"; label = "Sangat Baik";
+      desc = `Bandwidth lega (${cfRow.download} turun / ${cfRow.upload} naik) untuk trafik tinggi.`;
+    } else if (dlMbps >= 100 && ulMbps >= 50) {
+      score = 20; level = "good"; label = "Baik";
+      desc = `Bandwidth stabil (${cfRow.download} turun / ${cfRow.upload} naik), cocok untuk kebutuhan produksi.`;
+    } else if (dlMbps >= 30) {
+      score = 14; level = "warn"; label = "Cukup";
+      desc = `Kecepatan (${cfRow.download} turun / ${cfRow.upload} naik) cukup untuk trafik ringan-menengah.`;
+    } else {
+      score = 8; level = "bad"; label = "Lambat";
+      desc = `Kecepatan jaringan terbatas (${cfRow.download} turun / ${cfRow.upload} naik).`;
+    }
+    total += score; weight += 25;
+    items.push({ name: "Kecepatan Jaringan", label, level, desc });
+  }
+
+  if (weight === 0) return null;
+
+  const pct = Math.round((total / weight) * 100);
+  let grade = "D", gradeCls = "grade-d", verdict = "Spesifikasi atau jaringan cukup terbatas; cocok untuk tugas ringan.";
+  if (pct >= 88) {
+    grade = "A"; gradeCls = "grade-a";
+    verdict = "Performa sangat baik untuk website, API, Docker, dan trafik Indonesia.";
+  } else if (pct >= 72) {
+    grade = "B"; gradeCls = "grade-b";
+    verdict = "Performa baik dan seimbang untuk produksi skala kecil hingga menengah.";
+  } else if (pct >= 55) {
+    grade = "C"; gradeCls = "grade-c";
+    verdict = "Cukup untuk website ringan, bot, atau project pribadi.";
+  }
+
+  const tags = [];
+  if (pct >= 72 && cores >= 2 && ramMb >= 4000) tags.push("Web & API Produksi", "Docker / Self-Host");
+  else tags.push("Web Ringan", "Bot / Cron Job");
+  if (ioMbs >= 400 && ramMb >= 4000) tags.push("Database");
+  if (refMs > 0 && refMs < 65 && dlMbps >= 100) tags.push("Proxy / VPN");
+  if (pct >= 85 && cores >= 4 && ramMb >= 8000) tags.push("Multi-Layanan");
+
+  const tips = [];
+  if (String(sys.tcp_cc || "").toLowerCase() === "cubic") {
+    tips.push("Masih memakai TCP cubic. Mengaktifkan BBR bisa membantu kecepatan upload dan kestabilan koneksi.");
+  }
+  if (String(sys.ntp_sync || "").toLowerCase() === "not synced") {
+    tips.push("Jam server belum tersinkronisasi (NTP). Aktifkan NTP agar SSL/TLS dan log tetap akurat.");
+  }
+  const swapMb = parseMb(sys.swap_total);
+  if (ramMb > 0 && ramMb <= 4096 && swapMb === 0) {
+    tips.push("Swap masih 0 MB pada RAM <= 4 GB. Tambahkan swap 1-2 GB agar lebih aman dari kehabisan memori.");
+  }
+  if (ulMbps > 0 && dlMbps > 0 && ulMbps < dlMbps * 0.25) {
+    tips.push("Kecepatan upload jauh lebih rendah dari download. Bisa dipengaruhi routing ISP atau TCP congestion control.");
+  }
+
+  return { pct, grade, gradeCls, verdict, items, tags, tips: tips.slice(0, 3) };
+}
+
 function renderReport(row, origin) {
   let data = null;
   try {
@@ -466,6 +748,36 @@ function renderReport(row, origin) {
           <div class="detail">${esc(cfRow ? `Up ${cfRow.upload} · ${cfRow.latency}` : "")}</div>
         </div>
       </div>`
+    : "";
+
+  const health = data ? evaluateServer(data) : null;
+  const healthSection = health
+    ? `<section>
+        <h2>Ringkasan Kualitas Server</h2>
+        <div class="summary-head">
+          <div class="grade-badge ${health.gradeCls}">${esc(health.grade)}</div>
+          <div>
+            <div class="summary-title">Skor ${health.pct}/100 &middot; ${esc(health.grade === "A" ? "Sangat Baik" : health.grade === "B" ? "Baik" : health.grade === "C" ? "Cukup" : "Perlu Perhatian")}</div>
+            <div class="summary-sub">${esc(health.verdict)}</div>
+          </div>
+        </div>
+        <div class="health-grid">
+          ${health.items.map((it) => `<div class="health-item">
+            <div class="health-top">
+              <span class="health-name">${esc(it.name)}</span>
+              <span class="pill ${it.level}">${esc(it.label)}</span>
+            </div>
+            <div class="health-desc">${esc(it.desc)}</div>
+          </div>`).join("")}
+        </div>
+        <div class="summary-foot">
+          <div class="tag-row">
+            <span class="tag-label">Cocok untuk:</span>
+            ${health.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}
+          </div>
+          ${health.tips.length ? `<div><div class="tag-label" style="margin-bottom:4px">Saran cepat:</div><ul class="tips-list">${health.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
+        </div>
+      </section>`
     : "";
 
   const sysSection = data
@@ -593,6 +905,7 @@ ${THEME_INIT_SCRIPT}
   </header>
 
   ${cardsHtml}
+  ${healthSection}
   ${sysSection}
   ${ioSection}
   ${latSection}
