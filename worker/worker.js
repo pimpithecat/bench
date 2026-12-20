@@ -10,6 +10,15 @@ function esc(value) {
     .replaceAll("'", "&#39;");
 }
 
+function safeJsonForScript(value) {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("&", "\\u0026")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
 function generateId(len = 8) {
   const bytes = new Uint8Array(len);
   crypto.getRandomValues(bytes);
@@ -1038,10 +1047,10 @@ ${THEME_INIT_SCRIPT}
 ${THEME_TOGGLE_SCRIPT}
 <script>
 (function () {
-  var shareUrl = ${JSON.stringify(shareUrl)};
-  var shareTitle = ${JSON.stringify(`bench-id report #${row.id}`)};
-  var shareText = ${JSON.stringify(ogDesc || "Server benchmark report")};
-  var mdText = ${JSON.stringify(
+  var shareUrl = ${safeJsonForScript(shareUrl)};
+  var shareTitle = ${safeJsonForScript(`bench-id report #${row.id}`)};
+  var shareText = ${safeJsonForScript(ogDesc || "Server benchmark report")};
+  var mdText = ${safeJsonForScript(
     [
       `### bench-id report #${row.id}`,
       "",
