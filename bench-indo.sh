@@ -16,6 +16,7 @@ SPEEDTEST_VER="1.2.0"
 # Default options
 RUN_IO=1
 RUN_SPEED=1
+RUN_OOKLA=0
 FAST_MODE=0
 USE_COLOR=1
 WORK_DIR=""
@@ -86,7 +87,7 @@ _fetch_file() {
 }
 
 next() {
-    printf '%.0s-' {1..72}
+    printf '%.0s-' {1..76}
     echo
 }
 
@@ -96,9 +97,10 @@ Bench Indo Edition ($VERSION)
 Usage: $0 [options]
 
 Options:
+  --ookla       Also run multi-node Indonesia & Asia Ookla Speedtest
   --no-io       Skip Disk I/O benchmark
   --no-speed    Skip Network Speedtest benchmark
-  --fast        Faster run (1 Disk I/O pass, fewer speedtest retries)
+  --fast        Faster run (1 Disk I/O pass, smaller Cloudflare payload)
   --no-color    Disable ANSI color output
   -v, --version Show version information
   -h, --help    Show this help message
@@ -108,6 +110,7 @@ EOF
 parse_args() {
     while [ $# -gt 0 ]; do
         case "$1" in
+            --ookla)    RUN_OOKLA=1 ;;
             --no-io)    RUN_IO=0 ;;
             --no-speed) RUN_SPEED=0 ;;
             --fast)     FAST_MODE=1 ;;
@@ -341,7 +344,105 @@ print_io() {
     fi
 }
 
-# ---------- SPEEDTEST ----------
+# ---------- SPEEDTEST (CLOUDFLARE PRIMARY + OPTIONAL OOKLA) ----------
+bytes_per_sec_to_mbps() {
+    awk -v bps="$1" 'BEGIN { printf "%.2f Mbps", (bps * 8) / 1000000 }'
+}
+
+cf_latency() {
+    local samples=()
+    local i dns conn ms
+    for i in 1 2 3; do
+        if _exists curl; then
+            read -r dns conn < <(curl -sS -o /dev/null --max-time 5 -w '%{time_namelookup} %{time_connect}' \
+                "https://speed.cloudflare.com/__down?bytes=0" 2>/dev/null || echo "")
+            if [ -n "$conn" ]; then
+                # TCP handshake RTT (excludes DNS lookup and TLS/Worker overhead)
+                ms=$(awk -v d="${dns:-0}" -v c="$conn" 'BEGIN { r = (c - d) * 1000; if (r > 0) printf "%.2f", r }')
+                [ -n "$ms" ] && samples+=("$ms")
+            fi
+        fi
+    done
+
+    if [ "${#samples[@]}" -eq 0 ]; then
+        echo "-"
+        return
+    fi
+
+    printf '%s\n' "${samples[@]}" | sort -n | awk '
+        { a[NR] = $1 }
+        END {
+            if (NR == 0) print "-"
+            else if (NR % 2 == 1) printf "%.2f ms", a[(NR+1)/2]
+            else printf "%.2f ms", (a[NR/2] + a[NR/2+1]) / 2
+        }
+    '
+}
+
+run_cloudflare_speedtest() {
+    local dl_bytes=50000000   # 50 MB
+    local up_bytes=25000000   # 25 MB
+    if [ "$FAST_MODE" -eq 1 ]; then
+        dl_bytes=25000000     # 25 MB
+        up_bytes=10000000     # 10 MB
+    fi
+
+    local colo=""
+    local trace
+    trace=$(_fetch_stdout "https://speed.cloudflare.com/cdn-cgi/trace" 5 || true)
+    if [ -n "$trace" ]; then
+        colo=$(echo "$trace" | awk -F= '/^colo=/{print $2; exit}')
+    fi
+    local label="Cloudflare"
+    [ -n "$colo" ] && label="Cloudflare ($colo)"
+
+    local lat dl="Failed" up="Failed"
+    lat=$(cf_latency)
+
+    if _exists curl; then
+        local dl_bps up_bps
+        dl_bps=$(curl -sS -o /dev/null --max-time 45 -w '%{speed_download}' \
+            "https://speed.cloudflare.com/__down?bytes=${dl_bytes}" 2>/dev/null || echo "0")
+        if awk -v v="$dl_bps" 'BEGIN { exit !(v+0 > 0) }'; then
+            dl=$(bytes_per_sec_to_mbps "$dl_bps")
+        fi
+
+        local up_file="$WORK_DIR/cf_upload.bin"
+        if dd if=/dev/zero of="$up_file" bs=1M count="$((up_bytes / 1000000))" >/dev/null 2>&1; then
+            up_bps=$(curl -sS -o /dev/null --max-time 45 -X POST \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary "@${up_file}" \
+                -w '%{speed_upload}' \
+                "https://speed.cloudflare.com/__up" 2>/dev/null || echo "0")
+            rm -f "$up_file"
+            if awk -v v="$up_bps" 'BEGIN { exit !(v+0 > 0) }'; then
+                up=$(bytes_per_sec_to_mbps "$up_bps")
+            fi
+        fi
+    else
+        # wget fallback (download only)
+        local t0 t1 elapsed bps
+        t0=$(date +%s%N 2>/dev/null || date +%s)
+        if wget -qO /dev/null --timeout=45 "https://speed.cloudflare.com/__down?bytes=${dl_bytes}" 2>/dev/null; then
+            t1=$(date +%s%N 2>/dev/null || date +%s)
+            bps=$(awk -v a="$t0" -v b="$t1" -v sz="$dl_bytes" '
+                BEGIN {
+                    if (length(a) > 10) dt = (b - a) / 1000000000
+                    else dt = b - a
+                    if (dt > 0) printf "%.2f", sz / dt
+                    else print 0
+                }
+            ')
+            if awk -v v="$bps" 'BEGIN { exit !(v+0 > 0) }'; then
+                dl=$(bytes_per_sec_to_mbps "$bps")
+            fi
+        fi
+        up="N/A (wget)"
+    fi
+
+    printf " %-22s %-14s %-14s %-12s %-10s\n" "$label" "$up" "$dl" "$lat" "-"
+}
+
 install_speedtest() {
     if [ -x "$WORK_DIR/speedtest-cli/speedtest" ]; then
         return 0
@@ -382,89 +483,129 @@ install_speedtest() {
     rm -f "$tarball"
 }
 
-speed_test() {
-    local id="$1"
-    local node="$2"
-    local retries=2
-    [ "$FAST_MODE" -eq 1 ] && retries=1
+OOKLA_RATE_LIMITED=0
+
+# Try primary ID, then optional fallback IDs.
+# Stops immediately if Ookla returns rate-limit (rc=173 / "Limit reached").
+speed_test_ookla() {
+    local label="$1"
+    shift
+    local ids=("$@")
 
     local bin="$WORK_DIR/speedtest-cli/speedtest"
     local log="$WORK_DIR/speedtest-cli/result.csv"
-    local args=(--accept-license --accept-gdpr --format=csv --progress=no)
-    [ -n "$id" ] && args+=(--server-id="$id")
+    local up="Unavailable" dl="Unavailable" lat="-" loss="-"
+    local display_name="$label"
 
-    local success=0
-    local attempt
-    for ((attempt = 1; attempt <= retries; attempt++)); do
-        if "$bin" "${args[@]}" > "$log" 2>/dev/null && [ -s "$log" ]; then
-            success=1
-            break
+    local id rc
+    for id in "${ids[@]}"; do
+        local args=(--accept-license --accept-gdpr --format=csv --progress=no)
+        [ -n "$id" ] && args+=(--server-id="$id")
+
+        "$bin" "${args[@]}" > "$log" 2>&1
+        rc=$?
+
+        if [ "$rc" -eq 0 ] && [ -s "$log" ]; then
+            local parsed
+            parsed=$(awk -F'","' '
+                NR==1 {
+                    gsub(/^"/, "", $1); gsub(/"$/, "", $NF)
+                    sname = $1
+                    lat_val = $3 + 0
+                    loss_val = $5
+                    dl_bps = $6 + 0
+                    up_bps = $7 + 0
+                    dl_mbps = (dl_bps * 8) / 1000000
+                    up_mbps = (up_bps * 8) / 1000000
+                    loss_fmt = (loss_val == "" || loss_val == "N/A") ? "-" : sprintf("%.1f%%", loss_val + 0)
+                    printf "%s|%.2f Mbps|%.2f Mbps|%.2f ms|%s", sname, up_mbps, dl_mbps, lat_val, loss_fmt
+                }
+            ' "$log")
+            if [ -n "$parsed" ]; then
+                IFS='|' read -r real_name up dl lat loss <<< "$parsed"
+                # Show real ISP/city if it matches a concise width
+                if [ -n "$real_name" ]; then
+                    display_name=$(printf "%.22s" "$real_name")
+                fi
+                break
+            fi
         fi
-        [ "$attempt" -lt "$retries" ] && sleep 2
+
+        if [ "$rc" -eq 173 ] || grep -qi "Limit reached" "$log" 2>/dev/null; then
+            OOKLA_RATE_LIMITED=1
+            printf " %-22s %-14s %-14s %-12s %-10s\n" "$label" "Rate limited" "-" "-" "-"
+            return
+        fi
+
+        # Dead/missing server ID -> immediately try next backup ID
+        if grep -qi "NoServersException" "$log" 2>/dev/null; then
+            continue
+        fi
     done
 
-    local up="Failed" dl="Failed" lat="-" loss="-"
-    if [ "$success" -eq 1 ]; then
-        # CSV format:
-        # "server name","server id","idle latency","idle jitter","packet loss","download","upload",...
-        # download/upload are in bytes per second
-        local parsed
-        parsed=$(awk -F'","' '
-            NR==1 {
-                gsub(/^"/, "", $1); gsub(/"$/, "", $NF)
-                lat_val = $3 + 0
-                loss_val = $5
-                dl_bps = $6 + 0
-                up_bps = $7 + 0
-                dl_mbps = (dl_bps * 8) / 1000000
-                up_mbps = (up_bps * 8) / 1000000
-                loss_fmt = (loss_val == "" || loss_val == "N/A") ? "-" : sprintf("%.1f%%", loss_val + 0)
-                printf "%.2f Mbps|%.2f Mbps|%.2f ms|%s", up_mbps, dl_mbps, lat_val, loss_fmt
-            }
-        ' "$log")
-        if [ -n "$parsed" ]; then
-            IFS='|' read -r up dl lat loss <<< "$parsed"
-        fi
-    fi
-
-    printf " %-18s %-14s %-14s %-12s %-10s\n" "$node" "$up" "$dl" "$lat" "$loss"
+    printf " %-22s %-14s %-14s %-12s %-10s\n" "$display_name" "$up" "$dl" "$lat" "$loss"
 }
 
 run_speedtest() {
-    echo " $(_green "Network Speed Test (Indonesia & Asia Focus)")"
-    if ! install_speedtest; then
-        _yellow " Skipping Speedtest due to installation error."
-        echo
-        return
-    fi
-
-    printf " %-18s %-14s %-14s %-12s %-10s\n" "Node" "Upload" "Download" "Latency" "Loss"
+    echo " $(_green "Network Speed Test (Cloudflare Anycast)")"
+    printf " %-22s %-14s %-14s %-12s %-10s\n" "Node" "Upload" "Download" "Latency" "Loss"
     next
-    speed_test ""      "Auto (Nearest)"
-    speed_test "64184" "Jakarta"
-    speed_test "18201" "Jakarta 2"
-    speed_test "4302"  "Surabaya"
-    speed_test "40895" "Medan"
-    speed_test "72796" "Makassar"
-    speed_test "13623" "Singapore"
-    speed_test "21569" "Tokyo"
+    run_cloudflare_speedtest
+
+    if [ "$RUN_OOKLA" -eq 1 ]; then
+        echo
+        echo " $(_green "Multi-Node Speed Test (Ookla - Indonesia & Asia)")"
+        if ! install_speedtest; then
+            _yellow " Skipping Ookla multi-node test due to installation error."
+            echo
+            return
+        fi
+        printf " %-22s %-14s %-14s %-12s %-10s\n" "Server" "Upload" "Download" "Latency" "Loss"
+        next
+
+        OOKLA_RATE_LIMITED=0
+        local nodes=(
+            "Jakarta:77276:12807:21643"
+            "Surabaya:788:61853"
+            "Makassar:72796:10730"
+            "Medan:76708:76506"
+            "Singapore:13623"
+            "Tokyo:48463"
+            "Hong Kong:32155"
+        )
+        local entry label id_list
+        for entry in "${nodes[@]}"; do
+            if [ "$OOKLA_RATE_LIMITED" -eq 1 ]; then
+                _yellow " Stopping remaining Ookla nodes: IP rate limit reached."
+                echo
+                break
+            fi
+            label="${entry%%:*}"
+            id_list="${entry#*:}"
+            IFS=':' read -r -a ids <<< "$id_list"
+            speed_test_ookla "$label" "${ids[@]}"
+        done
+    else
+        echo
+        echo " $(_blue "Tip: run with --ookla to also test Indonesia & Asia nodes via Ookla CLI.")"
+    fi
 }
 
 # ---------- OUTPUT ----------
 print_intro() {
     [ -t 1 ] && clear
-    echo "────────────────────────────────────────────────────────────────────────"
+    echo "────────────────────────────────────────────────────────────────────────────"
     echo " $(_bold "Bench Indo Edition ($VERSION)")"
     echo " Created by pimpiTheCat  |  https://github.com/pimpithecat/bench-id"
-    echo "────────────────────────────────────────────────────────────────────────"
+    echo "────────────────────────────────────────────────────────────────────────────"
 }
 
 print_end() {
     local elapsed="$1"
-    echo "────────────────────────────────────────────────────────────────────────"
+    echo "────────────────────────────────────────────────────────────────────────────"
     echo " Finished on : $(date '+%Y-%m-%d %H:%M:%S %Z')"
     echo " Duration    : ${elapsed} sec"
-    echo "────────────────────────────────────────────────────────────────────────"
+    echo "────────────────────────────────────────────────────────────────────────────"
 }
 
 # ---------- MAIN ----------
