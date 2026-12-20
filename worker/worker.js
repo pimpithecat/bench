@@ -239,6 +239,12 @@ section h2 {
 .warn { color: var(--warn); }
 .bad { color: var(--bad); }
 .mono { font-family: var(--mono); }
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -249,6 +255,7 @@ th, td {
   padding: 10px 16px;
   text-align: left;
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 th {
   color: var(--muted);
@@ -258,7 +265,7 @@ th {
   letter-spacing: 0.05em;
 }
 tr:last-child td { border-bottom: 0; }
-.bar-cell { width: 38%; }
+.bar-cell { width: 38%; min-width: 96px; }
 .bar-bg {
   height: 7px;
   background: var(--bar-bg);
@@ -279,12 +286,24 @@ pre {
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   color: var(--pre-text);
   background: var(--pre-bg);
 }
+.cmd-list {
+  padding: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.cmd-item { min-width: 0; }
 code.cmd {
   display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   background: var(--pre-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -293,7 +312,13 @@ code.cmd {
   font-size: 13px;
   color: var(--accent);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .wrap { padding: 18px 12px 42px; }
+  th, td { padding: 9px 12px; font-size: 12px; }
+  .kv { grid-template-columns: minmax(0, 1fr); }
 }
 footer {
   margin-top: 24px;
@@ -476,12 +501,12 @@ ${THEME_INIT_SCRIPT}
 
   <section>
     <h2>Quick Run &amp; Share</h2>
-    <div style="padding:16px;display:grid;gap:12px">
-      <div>
+    <div class="cmd-list">
+      <div class="cmd-item">
         <div style="color:var(--muted);font-size:12px;margin-bottom:6px">Run benchmark and upload a shareable report:</div>
         <code class="cmd">curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --share</code>
       </div>
-      <div>
+      <div class="cmd-item">
         <div style="color:var(--muted);font-size:12px;margin-bottom:6px">Include multi-node Ookla tests:</div>
         <code class="cmd">curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --ookla --share</code>
       </div>
@@ -671,16 +696,16 @@ function evaluateServer(data) {
     let desc = "";
     if (dlMbps >= 300 && ulMbps >= 150) {
       score = 25; level = "ok"; label = "Sangat Baik";
-      desc = `Bandwidth lega (${cfRow.download} turun / ${cfRow.upload} naik) untuk trafik tinggi.`;
+      desc = `Bandwidth lega (${fmtMbps(cfRow.download)} download / ${fmtMbps(cfRow.upload)} upload) untuk trafik tinggi.`;
     } else if (dlMbps >= 100 && ulMbps >= 50) {
       score = 20; level = "good"; label = "Baik";
-      desc = `Bandwidth stabil (${cfRow.download} turun / ${cfRow.upload} naik), cocok untuk kebutuhan produksi.`;
+      desc = `Bandwidth stabil (${fmtMbps(cfRow.download)} download / ${fmtMbps(cfRow.upload)} upload), cocok untuk kebutuhan produksi.`;
     } else if (dlMbps >= 30) {
       score = 14; level = "warn"; label = "Cukup";
-      desc = `Kecepatan (${cfRow.download} turun / ${cfRow.upload} naik) cukup untuk trafik ringan-menengah.`;
+      desc = `Kecepatan (${fmtMbps(cfRow.download)} download / ${fmtMbps(cfRow.upload)} upload) cukup untuk trafik ringan-menengah.`;
     } else {
       score = 8; level = "bad"; label = "Lambat";
-      desc = `Kecepatan jaringan terbatas (${cfRow.download} turun / ${cfRow.upload} naik).`;
+      desc = `Kecepatan jaringan terbatas (${fmtMbps(cfRow.download)} download / ${fmtMbps(cfRow.upload)} upload).`;
     }
     total += score; weight += 25;
     items.push({ name: "Kecepatan Jaringan", label, level, desc });
@@ -862,10 +887,12 @@ function renderReport(row, origin) {
       .join("");
     latSection = `<section>
       <h2>Regional Latency (TCP RTT)</h2>
-      <table>
-        <thead><tr><th>Endpoint</th><th>Latency</th><th>Relative</th></tr></thead>
-        <tbody>${body}</tbody>
-      </table>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Endpoint</th><th>Latency</th><th>Relative</th></tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
     </section>`;
   }
 
@@ -882,10 +909,12 @@ function renderReport(row, origin) {
       .join("");
     speedSection = `<section>
       <h2>Network Speed Test</h2>
-      <table>
-        <thead><tr><th>Node</th><th>Upload</th><th>Download</th><th>Latency</th><th>Loss</th></tr></thead>
-        <tbody>${body}</tbody>
-      </table>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Node</th><th>Upload</th><th>Download</th><th>Latency</th><th>Loss</th></tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
     </section>`;
   }
 
