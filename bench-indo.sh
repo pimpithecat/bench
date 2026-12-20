@@ -213,7 +213,7 @@ get_system_info() {
         disk_inodes=""
     fi
 
-    # Detect root disk type (NVMe / SSD / HDD)
+    # Detect root disk type (NVMe / SSD / HDD / Virtual)
     disk_type=""
     if _exists lsblk; then
         local root_src parent_disk tran rota
@@ -228,6 +228,8 @@ get_system_info() {
             read -r rota tran < <(lsblk -dno ROTA,TRAN "/dev/${parent_disk}" 2>/dev/null | head -n1 || true)
             if [ "${tran:-}" = "nvme" ]; then
                 disk_type="NVMe"
+            elif [ "$virt" != "none" ] && [ "$virt" != "Unknown" ] && { [ "${rota:-}" = "1" ] || [ -z "${tran:-}" ] || [ "${tran:-}" = "virtio" ]; }; then
+                disk_type="Virtual"
             elif [ "${rota:-}" = "0" ]; then
                 disk_type="SSD"
             elif [ "${rota:-}" = "1" ]; then
