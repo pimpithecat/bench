@@ -17,10 +17,32 @@ Using `wget`:
 wget -qO- https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash
 ```
 
-Run with options (for example, also run multi-node Ookla tests):
+## Examples
+
+Run with multi-node Ookla tests (`curl`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --ookla
+```
+
+Run with multi-node Ookla tests (`wget`):
+
+```bash
+wget -qO- https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --ookla
+```
+
+Combine multiple flags (fast mode, skip Disk I/O, include Ookla):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pimpithecat/bench-id/main/bench-indo.sh | bash -s -- --fast --no-io --ookla
+```
+
+Run locally from a cloned repository:
+
+```bash
+./bench-indo.sh --ookla
+./bench-indo.sh --fast --no-color
+./bench-indo.sh --help
 ```
 
 ## Options
