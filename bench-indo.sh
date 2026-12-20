@@ -307,6 +307,13 @@ get_system_info() {
     fi
 }
 
+_fmt_mb() {
+    awk -v m="$1" 'BEGIN {
+        if (m + 0 >= 1024) printf "%.1f GB", m / 1024
+        else printf "%d MB", m + 0
+    }'
+}
+
 print_system_info() {
     local core_display="$cores"
     [ -n "$freq" ] && core_display="$cores @ ${freq} MHz"
@@ -328,8 +335,14 @@ print_system_info() {
     [ -n "$disk_inodes" ] && disk_extra="$disk_extra, $disk_inodes Inodes"
     [ -n "$disk_type" ] && disk_extra="$disk_extra, $disk_type"
     echo " Total Disk         : $(_yellow "$disk_total") $(_blue "($disk_extra)")"
-    echo " Total RAM          : $(_yellow "${ram} MB") $(_blue "(${usedram} MB Used, ${availram} MB Avail)")"
-    echo " Total Swap         : $(_yellow "${swap} MB") $(_blue "(${usedswap} MB Used)")"
+    local ram_t ram_u ram_a swap_t swap_u
+    ram_t=$(_fmt_mb "$ram")
+    ram_u=$(_fmt_mb "$usedram")
+    ram_a=$(_fmt_mb "$availram")
+    swap_t=$(_fmt_mb "$swap")
+    swap_u=$(_fmt_mb "$usedswap")
+    echo " Total RAM          : $(_yellow "$ram_t") $(_blue "($ram_u Used, $ram_a Avail)")"
+    echo " Total Swap         : $(_yellow "$swap_t") $(_blue "($swap_u Used)")"
     echo " System Uptime      : $(_blue "$uptime_str")"
     echo " Load Average       : $(_blue "$loadavg")"
     echo " OS                 : $(_blue "$os")"
