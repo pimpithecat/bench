@@ -59,8 +59,9 @@ Run locally from a cloned repository:
 
 ## What It Tests
 
-- **System Info**: CPU model/cores/cache/flags (`AES-NI`, `VM-x/AMD-V`), disk usage, RAM & swap, uptime, load average, OS, architecture, kernel, virtualization, TCP congestion control, and ISP/location lookup (without printing your raw IP).
-- **Disk I/O**: Writes directly to the current directory (avoiding `tmpfs`/RAM disk bias), checks available free space before running, and accurately averages speeds across `B/s`, `kB/s`, `MB/s`, `GB/s`, and `TB/s`.
+- **System Info**: CPU model/cores/cache/flags (`AES-NI`, `VM-x/AMD-V`), disk usage with inode percentage (when supported by filesystem) and storage type (`NVMe`/`SSD`/`HDD`), RAM & swap (including `Avail`), uptime, load average, OS, architecture, kernel, virtualization, TCP congestion control, NTP sync status, IPv4/IPv6 connectivity, and ISP/location lookup (without printing your raw IP).
+- **Disk I/O**: Writes directly to the current directory (avoiding `tmpfs`/RAM disk bias), checks available free space before running, and accurately averages sequential write speeds across `B/s`, `kB/s`, `MB/s`, `GB/s`, and `TB/s`. Optionally runs a 4K random read/write (70/30) IOPS benchmark if `fio` is installed.
+- **Regional Latency**: Fast, unauthenticated TCP RTT matrix (median of 3 probes, no Ookla rate limit) to Cloudflare DNS, Google DNS, AWS Jakarta, AWS Singapore, AWS Hong Kong, and AWS Tokyo.
 - **Network Speedtest (Cloudflare primary)**: Runs over HTTPS via `speed.cloudflare.com` with no third-party binary download, high limits, and accurate TCP RTT latency (reporting the connected Cloudflare PoP, such as `CGK` or `SIN`).
 - **Multi-Node Speedtest (optional `--ookla`)**: Uses the official Ookla Speedtest CLI inside a temporary directory (auto-cleaned) with verified primary/backup server IDs, real server name reporting, instant failover on `NoServersException`, and graceful stop on IP rate limits across:
   - Jakarta (`77276`, backup `12807`, `21643`)

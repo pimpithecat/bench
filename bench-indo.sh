@@ -164,10 +164,10 @@ get_system_info() {
     fi
 
     if _exists free; then
-        read -r ram usedram < <(LANG=C free -m | awk '/^Mem:/{print $2, $3}')
+        read -r ram usedram availram < <(LANG=C free -m | awk '/^Mem:/{print $2, $3, ($7 != "" ? $7 : $4)}')
         read -r swap usedswap < <(LANG=C free -m | awk '/^Swap:/{print $2, $3}')
     fi
-    ram="${ram:-0}"; usedram="${usedram:-0}"
+    ram="${ram:-0}"; usedram="${usedram:-0}"; availram="${availram:-0}"
     swap="${swap:-0}"; usedswap="${usedswap:-0}"
 
     if [ -r /proc/uptime ]; then
@@ -208,6 +208,66 @@ get_system_info() {
 
     read -r disk_total disk_used disk_avail < <(LANG=C df -h / | awk 'NR==2{print $2, $3, $4}')
     disk_total="${disk_total:-N/A}"; disk_used="${disk_used:-N/A}"; disk_avail="${disk_avail:-N/A}"
+    disk_inodes=$(LANG=C df -Pi / | awk 'NR==2{print $5}')
+    if [ -z "$disk_inodes" ] || [ "$disk_inodes" = "-" ]; then
+        disk_inodes=""
+    fi
+
+    # Detect root disk type (NVMe / SSD / HDD)
+    disk_type=""
+    if _exists lsblk; then
+        local root_src parent_disk tran rota
+        if _exists findmnt; then
+            root_src=$(findmnt -no SOURCE / 2>/dev/null | head -n1 | sed 's/\[.*\]//' || true)
+        else
+            root_src=$(LANG=C df / | awk 'NR==2{print $1}')
+        fi
+        parent_disk=$(lsblk -no PKNAME "$root_src" 2>/dev/null | head -n1 || true)
+        [ -z "$parent_disk" ] && parent_disk=$(basename "${root_src:-}" 2>/dev/null || true)
+        if [ -n "$parent_disk" ]; then
+            read -r rota tran < <(lsblk -dno ROTA,TRAN "/dev/${parent_disk}" 2>/dev/null | head -n1 || true)
+            if [ "${tran:-}" = "nvme" ]; then
+                disk_type="NVMe"
+            elif [ "${rota:-}" = "0" ]; then
+                disk_type="SSD"
+            elif [ "${rota:-}" = "1" ]; then
+                disk_type="HDD"
+            fi
+        fi
+    fi
+
+    # NTP / Time sync status
+    ntp_status="Unknown"
+    if _exists timedatectl; then
+        local ntp_val
+        ntp_val=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
+        if [ "$ntp_val" = "yes" ]; then
+            ntp_status="Synchronized"
+        elif [ "$ntp_val" = "no" ]; then
+            ntp_status="Not synced"
+        else
+            if timedatectl status 2>/dev/null | grep -qi "synchronized:[[:space:]]*yes"; then
+                ntp_status="Synchronized"
+            elif timedatectl status 2>/dev/null | grep -qi "synchronized:[[:space:]]*no"; then
+                ntp_status="Not synced"
+            fi
+        fi
+    elif _exists chronyc; then
+        if chronyc tracking 2>/dev/null | grep -qi "Leap status.*Normal"; then
+            ntp_status="Synchronized"
+        fi
+    fi
+
+    # IPv4 / IPv6 connectivity status
+    ipv4_status="Offline"
+    ipv6_status="Offline"
+    if _exists curl; then
+        curl -4fsS --max-time 3 -o /dev/null "https://1.1.1.1/cdn-cgi/trace" 2>/dev/null && ipv4_status="Online"
+        curl -6fsS --max-time 3 -o /dev/null "https://[2606:4700:4700::1111]/cdn-cgi/trace" 2>/dev/null && ipv6_status="Online"
+    elif _exists ping; then
+        ping -4 -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 && ipv4_status="Online"
+        ping -6 -c 1 -W 2 2606:4700:4700::1111 >/dev/null 2>&1 && ipv6_status="Online"
+    fi
 
     # Best-effort ISP / Location lookup (does not print raw IP)
     net_org=""
@@ -242,8 +302,11 @@ print_system_info() {
     else
         echo " VM-x/AMD-V         : $(_red "Disabled")"
     fi
-    echo " Total Disk         : $(_yellow "$disk_total") $(_blue "($disk_used Used, $disk_avail Free)")"
-    echo " Total RAM          : $(_yellow "${ram} MB") $(_blue "(${usedram} MB Used)")"
+    local disk_extra="$disk_used Used, $disk_avail Free"
+    [ -n "$disk_inodes" ] && disk_extra="$disk_extra, $disk_inodes Inodes"
+    [ -n "$disk_type" ] && disk_extra="$disk_extra, $disk_type"
+    echo " Total Disk         : $(_yellow "$disk_total") $(_blue "($disk_extra)")"
+    echo " Total RAM          : $(_yellow "${ram} MB") $(_blue "(${usedram} MB Used, ${availram} MB Avail)")"
     echo " Total Swap         : $(_yellow "${swap} MB") $(_blue "(${usedswap} MB Used)")"
     echo " System Uptime      : $(_blue "$uptime_str")"
     echo " Load Average       : $(_blue "$loadavg")"
@@ -252,6 +315,17 @@ print_system_info() {
     echo " Kernel             : $(_blue "$kern")"
     echo " Virtualization     : $(_blue "$virt")"
     echo " TCP Congestion     : $(_blue "$tcp_cc")"
+    if [ "$ntp_status" = "Synchronized" ]; then
+        echo " NTP Sync           : $(_green "$ntp_status")"
+    elif [ "$ntp_status" = "Not synced" ]; then
+        echo " NTP Sync           : $(_red "$ntp_status")"
+    else
+        echo " NTP Sync           : $(_yellow "$ntp_status")"
+    fi
+    local ip4_disp ip6_disp
+    [ "$ipv4_status" = "Online" ] && ip4_disp=$(_green "Online") || ip4_disp=$(_red "Offline")
+    [ "$ipv6_status" = "Online" ] && ip6_disp=$(_green "Online") || ip6_disp=$(_red "Offline")
+    echo " IPv4 / IPv6        : ${ip4_disp} / ${ip6_disp}"
     [ -n "$net_org" ] && echo " ISP / Org          : $(_blue "$net_org")"
     [ -n "$net_loc" ] && echo " Location           : $(_blue "$net_loc")"
 }
@@ -342,6 +416,91 @@ print_io() {
         avg=$(awk -v s="$sum" -v n="$valid" 'BEGIN{printf "%.1f MB/s", s / n}')
         echo " I/O Average         : $(_green "$avg")"
     fi
+
+    # Random 4K IOPS benchmark (optional, requires fio)
+    if _exists fio; then
+        local fio_runtime=5
+        [ "$FAST_MODE" -eq 1 ] && fio_runtime=3
+        local fio_file="./benchfio_$$"
+        IO_FILE="$fio_file"
+        local fio_out
+        fio_out=$(fio --name=rand4k --filename="$fio_file" --size=64M --bs=4k \
+            --rw=randrw --rwmixread=70 --ioengine=psync --direct=1 \
+            --time_based --runtime="$fio_runtime" --group_reporting \
+            --output-format=terse 2>/dev/null || true)
+        rm -f "$fio_file"
+        IO_FILE=""
+        if [ -n "$fio_out" ]; then
+            local r_bw r_iops w_bw w_iops
+            IFS=';' read -r _ _ _ _ _ _ r_bw r_iops _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ w_bw w_iops _ <<< "$fio_out"
+            if [ -n "${r_iops:-}" ] && [ -n "${w_iops:-}" ]; then
+                local r_mbs w_mbs
+                r_mbs=$(awk -v k="${r_bw:-0}" 'BEGIN{printf "%.1f MB/s", k/1024}')
+                w_mbs=$(awk -v k="${w_bw:-0}" 'BEGIN{printf "%.1f MB/s", k/1024}')
+                echo " 4K Rand Read (70%)  : $(_yellow "$r_mbs") $(_blue "($r_iops IOPS)")"
+                echo " 4K Rand Write (30%) : $(_yellow "$w_mbs") $(_blue "($w_iops IOPS)")"
+            fi
+        fi
+    else
+        echo " 4K Random IOPS      : $(_blue "Skipped (install 'fio' to enable)")"
+    fi
+}
+
+# ---------- REGIONAL LATENCY ----------
+tcp_rtt() {
+    local url="$1"
+    local samples=()
+    local i dns conn ms
+    for i in 1 2 3; do
+        if _exists curl; then
+            read -r dns conn < <(curl -sS -o /dev/null --max-time 4 -w '%{time_namelookup} %{time_connect}' "$url" 2>/dev/null || echo "")
+            if [ -n "$conn" ]; then
+                ms=$(awk -v d="${dns:-0}" -v c="$conn" 'BEGIN { r = (c - d) * 1000; if (r > 0) printf "%.2f", r }')
+                [ -n "$ms" ] && samples+=("$ms")
+            fi
+        fi
+    done
+
+    if [ "${#samples[@]}" -eq 0 ]; then
+        echo "Timeout"
+        return
+    fi
+
+    printf '%s\n' "${samples[@]}" | sort -n | awk '
+        { a[NR] = $1 }
+        END {
+            if (NR == 0) print "Timeout"
+            else if (NR % 2 == 1) printf "%.2f ms", a[(NR+1)/2]
+            else printf "%.2f ms", (a[NR/2] + a[NR/2+1]) / 2
+        }
+    '
+}
+
+run_latency_matrix() {
+    echo " $(_green "Regional Latency (TCP RTT, No Rate Limit)")"
+    if ! _exists curl; then
+        _yellow " Skipping Regional Latency: 'curl' not installed."
+        echo
+        return
+    fi
+    printf " %-30s %-14s\n" "Endpoint" "Latency"
+    next
+
+    local targets=(
+        "Cloudflare DNS (Anycast)|https://1.1.1.1"
+        "Google DNS (Anycast)|https://8.8.8.8"
+        "AWS Jakarta (ap-southeast-3)|https://dynamodb.ap-southeast-3.amazonaws.com"
+        "AWS Singapore (ap-southeast-1)|https://dynamodb.ap-southeast-1.amazonaws.com"
+        "AWS Hong Kong (ap-east-1)|https://dynamodb.ap-east-1.amazonaws.com"
+        "AWS Tokyo (ap-northeast-1)|https://dynamodb.ap-northeast-1.amazonaws.com"
+    )
+    local entry name url rtt
+    for entry in "${targets[@]}"; do
+        name="${entry%%|*}"
+        url="${entry#*|}"
+        rtt=$(tcp_rtt "$url")
+        printf " %-30s %-14s\n" "$name" "$rtt"
+    done
 }
 
 # ---------- SPEEDTEST (CLOUDFLARE PRIMARY + OPTIONAL OOKLA) ----------
@@ -634,6 +793,8 @@ main() {
     fi
 
     if [ "$RUN_SPEED" -eq 1 ]; then
+        run_latency_matrix
+        next
         run_speedtest
     fi
 
